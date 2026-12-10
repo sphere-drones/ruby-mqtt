@@ -488,6 +488,16 @@ describe MQTT::Client do
         client.connect
       end
 
+      it "should wait for the TLS handshake without a deadline when connect_timeout is nil" do
+        expect(OpenSSL::SSL::SSLSocket).to receive(:new).and_return(ssl_socket)
+        expect(ssl_socket).to receive(:connect)
+        allow(ssl_socket).to receive(:post_connection_check)
+
+        client = MQTT::Client.new('mqtt.example.com', :ssl => true, :connect_timeout => nil)
+        allow(client).to receive(:receive_connack)
+        client.connect
+      end
+
       it "should give up on a TLS handshake the server never answers after connect_timeout" do
         allow(TCPSocket).to receive(:new).and_call_original
         # A listening socket that accepts the TCP connection but never answers the TLS ClientHello

@@ -662,6 +662,9 @@ module MQTT
 
     # A server can accept the TCP connection and then never answer the TLS handshake, so give up after connect_timeout
     def connect_ssl_socket
+      # No timeout set, so wait as long as the handshake takes, as the TCP connect does
+      return @socket.connect if @connect_timeout.nil?
+
       deadline = current_time + @connect_timeout
       begin
         @socket.connect_nonblock
