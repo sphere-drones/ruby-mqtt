@@ -499,6 +499,7 @@ describe MQTT::Client do
         expect {
           client.connect
         }.to raise_error(defined?(IO::TimeoutError) ? IO::TimeoutError : Errno::ETIMEDOUT, /TLS handshake timed out/)
+        expect(client).not_to be_connected
       ensure
         tcp_server&.close
       end

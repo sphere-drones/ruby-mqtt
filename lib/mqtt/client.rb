@@ -670,6 +670,9 @@ module MQTT
         readers, writers = e.is_a?(IO::WaitReadable) ? [[@socket], nil] : [nil, [@socket]]
         retry if remaining > 0 && IO.select(readers, writers, nil, remaining)
 
+        # Close the socket so the client isn't left looking connected, and a later connect starts afresh
+        @socket.close
+        @socket = nil
         message = "TLS handshake timed out for \"#{@host}\" port #{@port}"
         raise IO::TimeoutError, message if defined? IO::TimeoutError
         raise Errno::ETIMEDOUT, message
