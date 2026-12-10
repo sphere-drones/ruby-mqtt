@@ -442,14 +442,14 @@ describe MQTT::Client do
           "SSLSocket",
           :sync_close= => true,
           :write => true,
-          :connect => true,
+          :connect_nonblock => true,
           :closed? => false
         )
       }
 
       it "should use ssl if it enabled using the :ssl => true parameter" do
         expect(OpenSSL::SSL::SSLSocket).to receive(:new).and_return(ssl_socket)
-        expect(ssl_socket).to receive(:connect)
+        expect(ssl_socket).to receive(:connect_nonblock)
         expect(ssl_socket).to receive(:post_connection_check).with('mqtt.example.com')
 
         client = MQTT::Client.new('mqtt.example.com', :ssl => true)
@@ -459,7 +459,7 @@ describe MQTT::Client do
 
       it "should use ssl if it enabled using the mqtts:// scheme" do
         expect(OpenSSL::SSL::SSLSocket).to receive(:new).and_return(ssl_socket)
-        expect(ssl_socket).to receive(:connect)
+        expect(ssl_socket).to receive(:connect_nonblock)
         expect(ssl_socket).to receive(:post_connection_check).with('mqtt.example.com')
 
         client = MQTT::Client.new('mqtts://mqtt.example.com')
@@ -469,7 +469,7 @@ describe MQTT::Client do
 
       it "should use set the SSL version, if the :ssl parameter is a symbol" do
         expect(OpenSSL::SSL::SSLSocket).to receive(:new).and_return(ssl_socket)
-        expect(ssl_socket).to receive(:connect)
+        expect(ssl_socket).to receive(:connect_nonblock)
         expect(ssl_socket).to receive(:post_connection_check).with('mqtt.example.com')
 
         client = MQTT::Client.new('mqtt.example.com', :ssl => :TLSv1)
@@ -488,9 +488,53 @@ describe MQTT::Client do
         client.connect
       end
 
-      it "should skip host verification" do
+      it "should keep the TLS handshake going while the socket waits to read or write" do
+        expect(OpenSSL::SSL::SSLSocket).to receive(:new).and_return(ssl_socket)
+        handshake_steps = [OpenSSL::SSL::SSLErrorWaitReadable, OpenSSL::SSL::SSLErrorWaitWritable]
+        allow(ssl_socket).to receive(:connect_nonblock) do
+          step = handshake_steps.shift
+          raise step, 'handshake in progress' if step
+        end
+        expect(IO).to receive(:select).with([ssl_socket], nil, nil, kind_of(Numeric)).ordered.and_return([[ssl_socket], [], []])
+        expect(IO).to receive(:select).with(nil, [ssl_socket], nil, kind_of(Numeric)).ordered.and_return([[], [ssl_socket], []])
+        allow(ssl_socket).to receive(:post_connection_check)
+
+        client = MQTT::Client.new('mqtt.example.com', :ssl => true)
+        allow(client).to receive(:receive_connack)
+        client.connect
+
+        expect(ssl_socket).to have_received(:connect_nonblock).exactly(3).times
+      end
+
+      it "should wait for the TLS handshake without a deadline when connect_timeout is nil" do
         expect(OpenSSL::SSL::SSLSocket).to receive(:new).and_return(ssl_socket)
         expect(ssl_socket).to receive(:connect)
+        allow(ssl_socket).to receive(:post_connection_check)
+
+        client = MQTT::Client.new('mqtt.example.com', :ssl => true, :connect_timeout => nil)
+        allow(client).to receive(:receive_connack)
+        client.connect
+      end
+
+      it "should give up on a TLS handshake the server never answers after connect_timeout" do
+        allow(TCPSocket).to receive(:new).and_call_original
+        # A listening socket that accepts the TCP connection but never answers the TLS ClientHello
+        tcp_server = Socket.new(:INET, :STREAM)
+        tcp_server.bind(Addrinfo.tcp("127.0.0.1", 0))
+        tcp_server.listen(1)
+        client = MQTT::Client.new("127.0.0.1", :port => tcp_server.local_address.ip_port, :ssl => true, :connect_timeout => 0.1)
+
+        expect {
+          client.connect
+        }.to raise_error(defined?(IO::TimeoutError) ? IO::TimeoutError : Errno::ETIMEDOUT, /TLS handshake timed out/)
+        expect(client).not_to be_connected
+      ensure
+        tcp_server&.close
+      end
+
+      it "should skip host verification" do
+        expect(OpenSSL::SSL::SSLSocket).to receive(:new).and_return(ssl_socket)
+        expect(ssl_socket).to receive(:connect_nonblock)
 
         client = MQTT::Client.new('mqtt.example.com', :ssl => true, :verify_host => false)
         allow(client).to receive(:receive_connack)
