@@ -256,7 +256,7 @@ module MQTT
           # Set hostname on secure socket for Server Name Indication (SNI)
           @socket.hostname = @host if @socket.respond_to?(:hostname=)
 
-          @socket.connect
+          connect_ssl_socket
 
           @socket.post_connection_check(@host) if @verify_host
         else
@@ -658,6 +658,22 @@ module MQTT
       @last_packet_id = (@last_packet_id || 0).next
       @last_packet_id = 1 if @last_packet_id > 0xffff
       @last_packet_id
+    end
+
+    # A server can accept the TCP connection and then never answer the TLS handshake, so give up after connect_timeout
+    def connect_ssl_socket
+      deadline = current_time + @connect_timeout
+      begin
+        @socket.connect_nonblock
+      rescue IO::WaitReadable, IO::WaitWritable => e
+        remaining = deadline - current_time
+        readers, writers = e.is_a?(IO::WaitReadable) ? [[@socket], nil] : [nil, [@socket]]
+        retry if remaining > 0 && IO.select(readers, writers, nil, remaining)
+
+        message = "TLS handshake timed out for \"#{@host}\" port #{@port}"
+        raise IO::TimeoutError, message if defined? IO::TimeoutError
+        raise Errno::ETIMEDOUT, message
+      end
     end
 
     def open_tcp_socket
