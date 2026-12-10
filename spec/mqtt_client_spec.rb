@@ -488,6 +488,24 @@ describe MQTT::Client do
         client.connect
       end
 
+      it "should keep the TLS handshake going while the socket waits to read or write" do
+        expect(OpenSSL::SSL::SSLSocket).to receive(:new).and_return(ssl_socket)
+        handshake_steps = [OpenSSL::SSL::SSLErrorWaitReadable, OpenSSL::SSL::SSLErrorWaitWritable]
+        allow(ssl_socket).to receive(:connect_nonblock) do
+          step = handshake_steps.shift
+          raise step, 'handshake in progress' if step
+        end
+        expect(IO).to receive(:select).with([ssl_socket], nil, nil, kind_of(Numeric)).ordered.and_return([[ssl_socket], [], []])
+        expect(IO).to receive(:select).with(nil, [ssl_socket], nil, kind_of(Numeric)).ordered.and_return([[], [ssl_socket], []])
+        allow(ssl_socket).to receive(:post_connection_check)
+
+        client = MQTT::Client.new('mqtt.example.com', :ssl => true)
+        allow(client).to receive(:receive_connack)
+        client.connect
+
+        expect(ssl_socket).to have_received(:connect_nonblock).exactly(3).times
+      end
+
       it "should wait for the TLS handshake without a deadline when connect_timeout is nil" do
         expect(OpenSSL::SSL::SSLSocket).to receive(:new).and_return(ssl_socket)
         expect(ssl_socket).to receive(:connect)
